@@ -5,7 +5,8 @@
 //
 // Protocol: ported from osmo-action-remote (docs/PROTOCOL.md), which in turn
 // follows DJI's Osmo-GPS-Controller-Demo. Verified upstream on an Osmo Action
-// 5 Pro only. The Osmo Action 4 (device id 0xFF33) is UNTESTED.
+// 5 Pro. Tested on an Osmo Action 4 (device id 0xFF33, firmware 01.07.06.10):
+// pairing, record start/stop, Quick Switch, sleep and wake all work.
 //
 // Board:    ESP32 DevKit V1 (original ESP32), CP2102 USB.
 // Library:  NimBLE-Arduino 2.x (tested target: 2.5.1), esp32 core 3.x.
@@ -314,7 +315,7 @@ class ClientCb : public NimBLEClientCallbacks {
   void onDisconnect(NimBLEClient*, int reason) override {
     writeChar = nullptr;
     linkLost = true;
-    Serial.printf("link down (reason %d)\n", reason);
+    Serial.printf("link down (reason %d)\r\n", reason);
   }
 };
 static ClientCb clientCb;
@@ -423,7 +424,7 @@ static void startScan() {
   scanFound = false;
   s->clearResults();
   scanRunning = s->start(8000, false, true);
-  Serial.printf("scanning for %s ...\n", savedAddr.length() ? savedAddr.c_str() : "any DJI camera");
+  Serial.printf("scanning for %s ...\r\n", savedAddr.length() ? savedAddr.c_str() : "any DJI camera");
 }
 
 static bool connectToCamera() {
@@ -435,7 +436,7 @@ static bool connectToCamera() {
   }
   linkLost = false;
   NimBLEAddress peer(std::string(foundAddr.c_str()), foundType);
-  Serial.printf("connecting to %s (%s) ...\n", foundAddr.c_str(), foundName.c_str());
+  Serial.printf("connecting to %s (%s) ...\r\n", foundAddr.c_str(), foundName.c_str());
   if (!client->connect(peer)) { Serial.println("connect failed"); return false; }
   NimBLERemoteService* svc = client->getService(SERVICE_UUID);
   NimBLERemoteCharacteristic* notify = svc ? svc->getCharacteristic(NOTIFY_UUID) : nullptr;
@@ -447,7 +448,7 @@ static bool connectToCamera() {
   }
   if (!notify->subscribe(true, onNotify)) { Serial.println("subscribe failed"); client->disconnect(); return false; }
   asmLen = 0;
-  Serial.printf("link up, mtu %u\n", client->getMTU());
+  Serial.printf("link up, mtu %u\r\n", client->getMTU());
   return true;
 }
 
@@ -464,9 +465,9 @@ static bool handshake() {
   if (!sendAndWait(out, n, seq, COMMAND_TIMEOUT_MS)) { Serial.println("no reply to connection request"); return false; }
   if (respLen >= 4) {
     deviceId = getU32(respData);
-    Serial.printf("camera device id 0x%04x\n", (unsigned)deviceId);
+    Serial.printf("camera device id 0x%04x\r\n", (unsigned)deviceId);
   }
-  if (!paired) Serial.printf("FIRST PAIRING: confirm on the camera now (code %u if it asks)\n", code);
+  if (!paired) Serial.printf("FIRST PAIRING: confirm on the camera now (code %u if it asks)\r\n", code);
 
   uint32_t until = millis() + (paired ? PAIRED_HANDSHAKE_MS : FIRST_PAIRING_MS);
   while (!verifyDone && millis() < until && !linkLost) { pumpRx(); updateLed(); delay(2); }
@@ -500,11 +501,11 @@ static void cmdToggleRecord() {
   uint8_t out[MAX_FRAME];
   uint16_t seq = nextSeq();
   size_t n = frameRecordControl(out, seq, deviceId, !capturing);
-  Serial.printf("-> %s\n", capturing ? "stop" : "start / shutter");
+  Serial.printf("-> %s\r\n", capturing ? "stop" : "start / shutter");
   if (!sendAndWait(out, n, seq, COMMAND_TIMEOUT_MS)) { Serial.println("camera did not answer"); return; }
   uint8_t ret = respLen ? respData[0] : 0xFF;
   if (ret == 0) Serial.println("ok");
-  else Serial.printf("camera returned error 0x%02x (playback screen? wrong mode?)\n", ret);
+  else Serial.printf("camera returned error 0x%02x (playback screen? wrong mode?)\r\n", ret);
 }
 
 // Presses the camera's QS button: each press moves to the next Quick Switch
@@ -515,7 +516,7 @@ static void cmdQuickSwitch() {
   if (haveStatus && stState == 3) { Serial.println("QS ignored: camera is recording (QS would add a highlight)"); return; }
   uint8_t out[MAX_FRAME];
   size_t n = frameKeyReport(out, nextSeq(), KEY_QS);
-  Serial.println("-> QS key (next quick switch profile; untested on Action 4)");
+  Serial.println("-> QS key (next quick switch profile)");
   if (!writeFrame(out, n)) Serial.println("QS: write failed");
 }
 
@@ -546,19 +547,19 @@ static void cmdWake() {
 
   if (scanRunning) { NimBLEDevice::getScan()->stop(); scanRunning = false; }
   int rc = ble_gap_adv_set_data(adv, sizeof(adv));
-  if (rc != 0) { Serial.printf("wake: set_data rc=%d\n", rc); return; }
+  if (rc != 0) { Serial.printf("wake: set_data rc=%d\r\n", rc); return; }
   ble_gap_adv_params p = {};
   p.conn_mode = BLE_GAP_CONN_MODE_UND;
   p.disc_mode = BLE_GAP_DISC_MODE_GEN;
   p.itvl_min = 0x20;  // 20 ms
   p.itvl_max = 0x40;  // 40 ms
   rc = ble_gap_adv_start(BLE_OWN_ADDR_PUBLIC, nullptr, WAKE_ADVERT_MS, &p, advEvent, nullptr);
-  if (rc != 0) { Serial.printf("wake: adv_start rc=%d\n", rc); return; }
+  if (rc != 0) { Serial.printf("wake: adv_start rc=%d\r\n", rc); return; }
   logHex("-> wake advert ", adv, sizeof(adv));
   uint32_t until = millis() + WAKE_ADVERT_MS + 500;
   while (millis() < until) { pumpRx(); updateLed(); delay(20); }
   ble_gap_adv_stop();
-  Serial.println("wake advert done (needs camera firmware 01.04.08.10+; untested on Action 4)");
+  Serial.println("wake advert done");
 }
 
 // ----------------------------------------------------------------- button ---
@@ -656,7 +657,7 @@ void setup() {
   s->setActiveScan(true);
   s->setInterval(100);
   s->setWindow(99);
-  Serial.printf("own address %s, paired camera: %s\n", NimBLEDevice::getAddress().toString().c_str(),
+  Serial.printf("own address %s, paired camera: %s\r\n", NimBLEDevice::getAddress().toString().c_str(),
                 savedAddr.length() ? savedAddr.c_str() : "none");
   state = ST_SCAN;
   startScan();

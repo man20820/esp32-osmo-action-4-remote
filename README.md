@@ -4,7 +4,7 @@ A standalone Bluetooth remote for the DJI Osmo Action 4, built from an ESP32 and
 
 The ESP32 scans for the camera, pairs once, then speaks DJI's R SDK protocol over BLE to start and stop recording, take photos, switch Quick Switch profiles, and put the camera to sleep or wake it.
 
-> **Status: experimental.** The protocol was ported from [osmo-action-remote](https://github.com/retweakeverything/osmo-action-remote), which verified it on an Osmo Action 5 Pro only. On the Osmo Action 4 (device id `0xFF33`) pairing, recording, Quick Switch and wake are **not yet confirmed**. Reports and Serial Monitor logs are welcome.
+> **Tested on an Osmo Action 4** (device id `0xFF33`, firmware 01.07.06.10) with an ESP32-D0WDQ6 DevKit V1: pairing, re-pairing after forget, record start/stop, Quick Switch, sleep, and wake from sleep all work. The protocol was ported from [osmo-action-remote](https://github.com/retweakeverything/osmo-action-remote), which verified it on an Osmo Action 5 Pro. Other models (Action 5 Pro, Action 6, Osmo 360) should work but are untested with this sketch.
 
 ## Features
 
@@ -123,7 +123,7 @@ If something fails, the Serial Monitor log shows where: scan, device id, pairing
 - R SDK frame: `[0xAA][Ver/Len:2][CmdType][Enc][Res:3][Seq:2][CRC16:2][CmdSet][CmdId][payload][CRC32:4]`.
 - CRC16 ARC (poly `0xA001`, init `0x3AA3`), CRC32 reflected (poly `0xEDB88320`, init `0x3AA3`).
 - Record `0x1D/0x03`, status push `0x1D/0x05`, sleep `0x00/0x1A`, key report `0x00/0x11` (QS key `0x02`).
-- Wake: connectable advertisement `0A FF 'W' 'K' 'P' <camera MAC reversed>` from a **public** address. Upstream needed camera firmware 01.04.08.10+ on the Action 5 Pro.
+- Wake: connectable advertisement `0A FF 'W' 'K' 'P' <camera MAC reversed>` from a **public** address. Works on the Action 4 (firmware 01.07.06.10); upstream needed firmware 01.04.08.10+ on the Action 5 Pro. When the camera wakes it drops the old link (`link down (reason 531)` in the log) and the ESP32 reconnects by itself.
 
 Full details: [osmo-action-remote PROTOCOL.md](https://github.com/retweakeverything/osmo-action-remote/blob/main/docs/PROTOCOL.md).
 
