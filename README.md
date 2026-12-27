@@ -20,22 +20,28 @@ The ESP32 scans for the camera, pairs once, then speaks DJI's R SDK protocol ove
 | Part | Notes |
 |---|---|
 | ESP32 DevKit V1, 30 pin (original ESP32, CP2102 USB) | ESP32-S3/C3 are untested with this sketch |
-| Push button (tactile, 12x12 mm or 6x6 mm) | Record button |
-| Second push button (optional) | Quick Switch button |
-| 2 jumper wires per button | Or solder directly |
+| Push button (tactile, 12x12 mm or 6x6 mm) | Record button (required) |
+| 4 more push buttons (optional) | Sleep, wake, Quick Switch, forget |
+| 2 LEDs + 2 resistors 220-330 Ω (optional) | Status and recording LEDs on the case |
+| 2 jumper wires per button / LED | Or solder directly |
 | USB power bank or adapter | Micro-USB |
 
 Optional battery build (see `case.scad`): TP4056 USB-C charger, MT3608 5 V step-up, 18650 cell and holder, SS12D00 slide switch. Set the MT3608 output to 5 V **before** connecting the ESP32.
 
 ### Wiring
 
-| Function | GPIO | Connect to |
-|---|---|---|
-| Record button | 4 | other leg to GND |
-| QS button (optional) | 18 | other leg to GND |
-| Status LED | 2 | on-board LED, nothing to wire |
+| Function | Serial | GPIO | Connect to |
+|---|---|---|---|
+| Record button (short press / hold) | `s` / `l` | 4 | other leg to GND |
+| Sleep button (optional) | `l` | 16 | other leg to GND |
+| Wake button (optional) | `w` | 17 | other leg to GND |
+| Quick Switch button (optional) | `q` | 18 | other leg to GND |
+| Forget button (optional, hold 3 s) | `f` | 19 | other leg to GND |
+| Status LED (on-board) | | 2 | nothing to wire |
+| Status LED (external, optional) | | 23 | 220-330 Ω resistor → LED anode (long leg); cathode to GND |
+| Recording LED (external, optional) | | 25 | 220-330 Ω resistor → LED anode (long leg); cathode to GND |
 
-Both buttons use the internal pull-up, so no resistors are needed. On a 4-pin tactile button, use two legs on **different** sides (the legs on the same side are connected internally).
+Buttons use the internal pull-up, so they need no resistors. LEDs do need a series resistor. On a 4-pin tactile button, use two legs on **different** sides (the legs on the same side are connected internally). Unconnected optional pins are simply ignored.
 
 ## Controls
 
@@ -49,11 +55,18 @@ Both buttons use the internal pull-up, so no resistors are needed. On a 4-pin ta
 | Hold 1.2 s | Put the camera to sleep; if it already sleeps, wake it |
 | Hold while powering up, 8 s | Forget the paired camera |
 
-### QS button (GPIO 18, optional)
+### Single-function buttons (optional)
 
-Each press moves to the next Quick Switch profile, like the QS button on the camera. Ignored while recording (the camera would treat it as a highlight tag), while asleep, and while not connected. The camera does not acknowledge this command, so watch its screen.
+| Button | GPIO | Result |
+|---|---|---|
+| Sleep | 16 | Put the camera to sleep; if it already sleeps, wake it |
+| Wake | 17 | Send the wake advertisement (works connected or not) |
+| Quick Switch | 18 | Next Quick Switch profile, like the camera's QS button. Ignored while recording (the camera would add a highlight tag), asleep, or not connected. The camera does not acknowledge it, so watch its screen |
+| Forget | 19 | Hold 3 s: forget the paired camera and reboot |
 
-### LED (GPIO 2)
+### LEDs
+
+Status LED (on-board GPIO 2, and external GPIO 23 with the same pattern):
 
 | LED | Meaning |
 |---|---|
@@ -62,16 +75,18 @@ Each press moves to the next Quick Switch profile, like the QS button on the cam
 | Solid | Ready |
 | Double blink | Recording |
 
+Recording LED (GPIO 25): on while the camera records.
+
 ### Serial commands (115200 baud)
 
-| Type | Same as |
-|---|---|
-| `s` | Short press |
-| `l` | Long press |
-| `q` | Quick Switch |
-| `w` | Send the wake advertisement |
-| `f` | Forget the paired camera and reboot |
-| `?` | Show the command list |
+| Type | Same as | Button |
+|---|---|---|
+| `s` | Short press | GPIO 4 |
+| `l` | Long press | GPIO 4 held 1.2 s, or GPIO 16 |
+| `q` | Quick Switch | GPIO 18 |
+| `w` | Send the wake advertisement | GPIO 17 |
+| `f` | Forget the paired camera and reboot | GPIO 19 held 3 s |
+| `?` | Show the command list | |
 
 ## Build and flash
 

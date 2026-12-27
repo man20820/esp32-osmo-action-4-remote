@@ -19,8 +19,15 @@
 //   short press, asleep    wake the camera
 //   hold at power-up (8 s) forget the paired camera
 //
-// Optional QS button (GPIO 18 to GND): press = next Quick Switch profile,
-// same as the camera's own QS button. Ignored while recording or asleep.
+// Optional single-function buttons (each GPIO to GND), one per serial command:
+//   GPIO 16 (l)  sleep, or wake if asleep
+//   GPIO 17 (w)  send the wake advertisement
+//   GPIO 18 (q)  next Quick Switch profile; ignored while recording or asleep
+//   GPIO 19 (f)  hold 3 s: forget the paired camera and reboot
+//
+// External LEDs (GPIO -> 220-330 ohm -> LED -> GND):
+//   GPIO 23  status, same pattern as the on-board LED
+//   GPIO 25  recording, on while the camera records
 //
 // LED:
 //   slow blink   scanning for the camera
@@ -37,9 +44,17 @@
 
 // ---------------------------------------------------------------- config ----
 
-#define BUTTON_PIN 4
-#define QS_BUTTON_PIN 18  // optional second button: Quick Switch profile
-#define LED_PIN 2
+// Buttons: each between its GPIO and GND (internal pull-up). All but GPIO 4 are optional.
+#define BUTTON_PIN 4         // s: short press = record/stop/shutter, hold 1.2 s = sleep/wake
+#define SLEEP_BUTTON_PIN 16  // l: same as a long press (sleep, or wake if asleep)
+#define WAKE_BUTTON_PIN 17   // w: send the wake advertisement
+#define QS_BUTTON_PIN 18     // q: next Quick Switch profile
+#define FORGET_BUTTON_PIN 19 // f: hold 3 s = forget the paired camera and reboot
+
+// LEDs: each from its GPIO through a 220-330 ohm resistor to the LED anode, cathode to GND.
+#define LED_PIN 2            // on-board LED: status
+#define STATUS_LED_PIN 23    // external status LED (same pattern as GPIO 2), for the case
+#define REC_LED_PIN 25       // external recording LED: on while the camera records
 
 static const uint32_t DEBOUNCE_MS = 30;
 static const uint32_t LONG_PRESS_MS = 1200;
@@ -59,7 +74,10 @@ static const NimBLEUUID WRITE_UUID("fff5");
 
 // Declared up here because the Arduino build generates function prototypes
 // before the first function and needs to know this type.
-enum BtnEvt { BTN_NONE, BTN_SHORT, BTN_LONG, BTN_QS };
+enum BtnEvt { BTN_NONE, BTN_SHORT, BTN_LONG, BTN_QS, BTN_WAKE, BTN_FORGET };
+
+// A single-function button. holdMs 0 = fires on release; otherwise fires once after holding.
+struct SimpleBtn { uint8_t pin; BtnEvt evt; uint32_t holdMs; bool down; bool fired; uint32_t at; uint32_t edge; };
 
 // ------------------------------------------------------------------ CRC -----
 // CRC16: ARC (reflected poly 0xA001), init 0x3AA3, no final xor.
@@ -270,6 +288,11 @@ static void logHex(const char* tag, const uint8_t* d, size_t n) {
 
 // ------------------------------------------------------------------ LED -----
 
+static void setStatusLed(bool on) {
+  digitalWrite(LED_PIN, on ? HIGH : LOW);
+  digitalWrite(STATUS_LED_PIN, on ? HIGH : LOW);
+}
+
 static void updateLed() {
   uint32_t t = millis();
   bool on = false;
@@ -282,7 +305,8 @@ static void updateLed() {
       else on = true;
       break;
   }
-  digitalWrite(LED_PIN, on ? HIGH : LOW);
+  setStatusLed(on);
+  digitalWrite(REC_LED_PIN, (state == ST_READY && haveStatus && stState == 3) ? HIGH : LOW);
 }
 
 // ----------------------------------------------------------- BLE callbacks --
@@ -491,9 +515,9 @@ static bool handshake() {
 // -------------------------------------------------------------- commands ----
 
 static void blinkOnce() {
-  digitalWrite(LED_PIN, LOW);
+  setStatusLed(false);
   delay(60);
-  digitalWrite(LED_PIN, HIGH);
+  setStatusLed(true);
 }
 
 static void cmdToggleRecord() {
@@ -584,18 +608,34 @@ static BtnEvt readButton() {
   return BTN_NONE;
 }
 
-// Optional QS button: one event per press, on release.
-static BtnEvt readQsButton() {
-  static bool down = false;
-  static uint32_t lastEdge = 0;
+// Optional single-function buttons, one per serial command.
+static SimpleBtn extraBtns[] = {
+  { SLEEP_BUTTON_PIN,  BTN_LONG,   0,    false, false, 0, 0 },
+  { WAKE_BUTTON_PIN,   BTN_WAKE,   0,    false, false, 0, 0 },
+  { QS_BUTTON_PIN,     BTN_QS,     0,    false, false, 0, 0 },
+  { FORGET_BUTTON_PIN, BTN_FORGET, 3000, false, false, 0, 0 },  // hold 3 s, avoids accidents
+};
+
+static BtnEvt readSimpleBtn(SimpleBtn& b) {
   uint32_t now = millis();
-  bool pressed = digitalRead(QS_BUTTON_PIN) == LOW;
-  if (pressed != down && now - lastEdge >= DEBOUNCE_MS) {
-    down = pressed;
-    lastEdge = now;
-    if (!pressed) return BTN_QS;
+  bool pressed = digitalRead(b.pin) == LOW;
+  if (pressed != b.down && now - b.edge >= DEBOUNCE_MS) {
+    b.down = pressed;
+    b.edge = now;
+    if (pressed) { b.at = now; b.fired = false; }
+    else if (b.holdMs == 0) return b.evt;
   }
+  if (b.down && b.holdMs && !b.fired && now - b.at >= b.holdMs) { b.fired = true; return b.evt; }
   return BTN_NONE;
+}
+
+static BtnEvt readExtraButtons() {
+  BtnEvt got = BTN_NONE;
+  for (auto& b : extraBtns) {  // poll all so each keeps its debounce state
+    BtnEvt e = readSimpleBtn(b);
+    if (got == BTN_NONE) got = e;
+  }
+  return got;
 }
 
 // Serial commands, for testing from a PC without a button:
@@ -608,13 +648,8 @@ static BtnEvt readSerialCmd() {
       case 's': case 'S': Serial.println("[serial] short press"); return BTN_SHORT;
       case 'l': case 'L': Serial.println("[serial] long press"); return BTN_LONG;
       case 'q': case 'Q': Serial.println("[serial] quick switch"); return BTN_QS;
-      case 'w': case 'W': Serial.println("[serial] wake advert"); cmdWake(); break;
-      case 'f': case 'F':
-        Serial.println("[serial] forget camera, rebooting");
-        forgetPairing();
-        delay(200);
-        ESP.restart();
-        break;
+      case 'w': case 'W': Serial.println("[serial] wake advert"); return BTN_WAKE;
+      case 'f': case 'F': Serial.println("[serial] forget camera"); return BTN_FORGET;
       case '?': case 'h': case 'H':
         Serial.println("commands: s=short press  l=long press  q=quick switch  w=wake advert  f=forget camera  ?=help");
         break;
@@ -629,9 +664,12 @@ static BtnEvt readSerialCmd() {
 void setup() {
   Serial.begin(115200);
   pinMode(BUTTON_PIN, INPUT_PULLUP);
-  pinMode(QS_BUTTON_PIN, INPUT_PULLUP);
+  for (auto& b : extraBtns) pinMode(b.pin, INPUT_PULLUP);
   pinMode(LED_PIN, OUTPUT);
-  digitalWrite(LED_PIN, LOW);
+  pinMode(STATUS_LED_PIN, OUTPUT);
+  pinMode(REC_LED_PIN, OUTPUT);
+  setStatusLed(false);
+  digitalWrite(REC_LED_PIN, LOW);
   delay(200);
   Serial.println("\nosmo-button-remote");
 
@@ -641,7 +679,7 @@ void setup() {
     Serial.println("button held: keep holding 8 s to forget the paired camera");
     uint32_t t0 = millis();
     while (digitalRead(BUTTON_PIN) == LOW) {
-      digitalWrite(LED_PIN, (millis() / 80) % 2);
+      setStatusLed((millis() / 80) % 2);
       if (millis() - t0 >= FORGET_HOLD_MS) { forgetPairing(); break; }
       delay(10);
     }
@@ -666,9 +704,22 @@ void setup() {
 void loop() {
   updateLed();
   BtnEvt btn = readButton();
-  BtnEvt qs = readQsButton();
-  if (btn == BTN_NONE) btn = qs;
+  BtnEvt extra = readExtraButtons();
+  if (btn == BTN_NONE) btn = extra;
   if (btn == BTN_NONE) btn = readSerialCmd();
+
+  // Same in every state.
+  if (btn == BTN_FORGET) {
+    Serial.println("forget camera, rebooting");
+    forgetPairing();
+    delay(200);
+    ESP.restart();
+  }
+  if (btn == BTN_WAKE) {
+    cmdWake();
+    if (state == ST_SCAN) startScan();
+    btn = BTN_NONE;
+  }
 
   switch (state) {
     case ST_SCAN:
