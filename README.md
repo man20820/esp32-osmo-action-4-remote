@@ -1,0 +1,134 @@
+# esp32-osmo-action-4-remote
+
+A standalone Bluetooth remote for the DJI Osmo Action 4, built from an ESP32 and a push button. No phone and no DJI app needed.
+
+The ESP32 scans for the camera, pairs once, then speaks DJI's R SDK protocol over BLE to start and stop recording, take photos, switch Quick Switch profiles, and put the camera to sleep or wake it.
+
+> **Status: experimental.** The protocol was ported from [osmo-action-remote](https://github.com/retweakeverything/osmo-action-remote), which verified it on an Osmo Action 5 Pro only. On the Osmo Action 4 (device id `0xFF33`) pairing, recording, Quick Switch and wake are **not yet confirmed**. Reports and Serial Monitor logs are welcome.
+
+## Features
+
+- Start/stop recording with one button (photo shutter in Photo mode)
+- Optional second button for Quick Switch (QS) profiles
+- Sleep and wake the camera (wake needs a public BLE address, which the original ESP32 has)
+- Pairs once; the camera address is kept in flash across reboots
+- Status LED
+- Serial commands for testing from a PC, no button needed
+
+## Hardware
+
+| Part | Notes |
+|---|---|
+| ESP32 DevKit V1, 30 pin (original ESP32, CP2102 USB) | ESP32-S3/C3 are untested with this sketch |
+| Push button (tactile, 12x12 mm or 6x6 mm) | Record button |
+| Second push button (optional) | Quick Switch button |
+| 2 jumper wires per button | Or solder directly |
+| USB power bank or adapter | Micro-USB |
+
+Optional battery build (see `case.scad`): TP4056 USB-C charger, MT3608 5 V step-up, 18650 cell and holder, SS12D00 slide switch. Set the MT3608 output to 5 V **before** connecting the ESP32.
+
+### Wiring
+
+| Function | GPIO | Connect to |
+|---|---|---|
+| Record button | 4 | other leg to GND |
+| QS button (optional) | 18 | other leg to GND |
+| Status LED | 2 | on-board LED, nothing to wire |
+
+Both buttons use the internal pull-up, so no resistors are needed. On a 4-pin tactile button, use two legs on **different** sides (the legs on the same side are connected internally).
+
+## Controls
+
+### Record button (GPIO 4)
+
+| Action | Result |
+|---|---|
+| Short press | Start/stop recording. In Photo mode: take a photo |
+| Short press while the camera sleeps | Wake the camera |
+| Press while not connected | Send the wake advertisement |
+| Hold 1.2 s | Put the camera to sleep; if it already sleeps, wake it |
+| Hold while powering up, 8 s | Forget the paired camera |
+
+### QS button (GPIO 18, optional)
+
+Each press moves to the next Quick Switch profile, like the QS button on the camera. Ignored while recording (the camera would treat it as a highlight tag), while asleep, and while not connected. The camera does not acknowledge this command, so watch its screen.
+
+### LED (GPIO 2)
+
+| LED | Meaning |
+|---|---|
+| Slow blink | Scanning for the camera |
+| Fast blink | Connecting / pairing (confirm on the camera) |
+| Solid | Ready |
+| Double blink | Recording |
+
+### Serial commands (115200 baud)
+
+| Type | Same as |
+|---|---|
+| `s` | Short press |
+| `l` | Long press |
+| `q` | Quick Switch |
+| `w` | Send the wake advertisement |
+| `f` | Forget the paired camera and reboot |
+| `?` | Show the command list |
+
+## Build and flash
+
+Tested toolchains:
+
+- esp32 core 3.3.11 + NimBLE-Arduino 2.5.1
+- esp32 core 3.1.1 + NimBLE-Arduino 2.6.1
+
+Board: **ESP32 Dev Module**.
+
+### Arduino IDE
+
+1. Add `https://raw.githubusercontent.com/espressif/arduino-esp32/gh-pages/package_esp32_index.json` under File > Preferences > Additional boards manager URLs.
+2. Install **esp32 by Espressif Systems** (Boards Manager) and **NimBLE-Arduino** (Library Manager).
+3. Open `osmo-button-remote/osmo-button-remote.ino`, select ESP32 Dev Module and your COM port, and click Upload. (Arduino needs the sketch inside a folder of the same name, which is why it lives in a subfolder.)
+4. If upload stops at `Connecting....`, hold the **BOOT** button on the board until writing starts.
+
+### arduino-cli + esptool
+
+```sh
+arduino-cli compile --fqbn esp32:esp32:esp32 --build-path build osmo-button-remote
+pip install esptool
+python -m esptool --chip esp32 --port COM5 --baud 460800 write-flash 0x0 build/osmo-button-remote.ino.merged.bin
+```
+
+Replace `COM5` with your port (`/dev/ttyUSB0` on Linux). Hold **BOOT** if it cannot connect.
+
+### Windows: "Unable to load DLL" / XTENSA_GNU_CONFIG
+
+Smart App Control can block the unsigned Xtensa compiler DLLs. These blocks are not shown in Protection history; look in Event Viewer > Applications and Services Logs > Microsoft > Windows > CodeIntegrity > Operational. Either build elsewhere (Linux, WSL, CI) and flash the `.bin` with `esptool`, or turn Smart App Control off.
+
+## First use
+
+1. Flash the sketch and open Serial Monitor at 115200 baud.
+2. Turn on the camera and stay on the main screen (not playback).
+3. Disconnect the camera from the DJI Mimo app or any other remote.
+4. When the ESP32 finds the camera, the camera asks you to confirm the pairing. Accept it.
+5. When the LED is solid, press the record button or type `s`.
+
+If something fails, the Serial Monitor log shows where: scan, device id, pairing, or command.
+
+## Case
+
+`case.scad` is a parametric OpenSCAD case for the ESP32, TP4056, MT3608 and an 18650 cell, with holes for buttons, LEDs, a slide switch and both USB ports. `case-base.stl` and `case-lid.stl` are exported from it. The board sizes in the file are assumptions; measure your parts and edit them before printing. Print both parts flat, no supports.
+
+## Protocol notes
+
+- BLE service `fff0`, write `fff5`, notify `fff4`.
+- R SDK frame: `[0xAA][Ver/Len:2][CmdType][Enc][Res:3][Seq:2][CRC16:2][CmdSet][CmdId][payload][CRC32:4]`.
+- CRC16 ARC (poly `0xA001`, init `0x3AA3`), CRC32 reflected (poly `0xEDB88320`, init `0x3AA3`).
+- Record `0x1D/0x03`, status push `0x1D/0x05`, sleep `0x00/0x1A`, key report `0x00/0x11` (QS key `0x02`).
+- Wake: connectable advertisement `0A FF 'W' 'K' 'P' <camera MAC reversed>` from a **public** address. Upstream needed camera firmware 01.04.08.10+ on the Action 5 Pro.
+
+Full details: [osmo-action-remote PROTOCOL.md](https://github.com/retweakeverything/osmo-action-remote/blob/main/docs/PROTOCOL.md).
+
+## Credits and license
+
+The protocol code is ported from [retweakeverything/osmo-action-remote](https://github.com/retweakeverything/osmo-action-remote) (MIT, see `LICENSE-osmo-action-remote`), which builds on [dji-sdk/Osmo-GPS-Controller-Demo](https://github.com/dji-sdk/Osmo-GPS-Controller-Demo), [rhoenschrat/DJI-Remote](https://github.com/rhoenschrat/DJI-Remote) and [theserialhobbyist/M5StickCPlus2_Remote_For_DJI_Osmo](https://github.com/theserialhobbyist/M5StickCPlus2_Remote_For_DJI_Osmo).
+
+This is an unofficial project, not affiliated with or supported by DJI. It uses a reverse-engineered protocol; use it at your own risk, and expect camera firmware updates to change its behaviour.
