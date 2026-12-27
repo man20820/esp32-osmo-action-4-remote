@@ -51,10 +51,16 @@
 #define QS_BUTTON_PIN 18     // q: next Quick Switch profile
 #define FORGET_BUTTON_PIN 19 // f: hold 3 s = forget the paired camera and reboot
 
-// LEDs: each from its GPIO through a 220-330 ohm resistor to the LED anode, cathode to GND.
+// LEDs: each from its GPIO through a 330 ohm - 1 kohm resistor to the LED anode, cathode to GND.
 #define LED_PIN 2            // on-board LED: status
 #define STATUS_LED_PIN 23    // external status LED (same pattern as GPIO 2), for the case
 #define REC_LED_PIN 25       // external recording LED: on while the camera records
+
+// Brightness of the external LEDs (GPIO 23 and 25), in percent, 1-100.
+// Dimmed by PWM so the LEDs inform without glaring. The on-board LED stays full.
+#define LED_BRIGHTNESS 10
+static const uint8_t LED_LEVEL =
+    (LED_BRIGHTNESS * 255 / 100) < 1 ? 1 : (LED_BRIGHTNESS >= 100 ? 255 : LED_BRIGHTNESS * 255 / 100);
 
 static const uint32_t DEBOUNCE_MS = 30;
 static const uint32_t LONG_PRESS_MS = 1200;
@@ -290,7 +296,7 @@ static void logHex(const char* tag, const uint8_t* d, size_t n) {
 
 static void setStatusLed(bool on) {
   digitalWrite(LED_PIN, on ? HIGH : LOW);
-  digitalWrite(STATUS_LED_PIN, on ? HIGH : LOW);
+  analogWrite(STATUS_LED_PIN, on ? LED_LEVEL : 0);
 }
 
 static void updateLed() {
@@ -306,7 +312,7 @@ static void updateLed() {
       break;
   }
   setStatusLed(on);
-  digitalWrite(REC_LED_PIN, (state == ST_READY && haveStatus && stState == 3) ? HIGH : LOW);
+  analogWrite(REC_LED_PIN, (state == ST_READY && haveStatus && stState == 3) ? LED_LEVEL : 0);
 }
 
 // ----------------------------------------------------------- BLE callbacks --
@@ -666,10 +672,9 @@ void setup() {
   pinMode(BUTTON_PIN, INPUT_PULLUP);
   for (auto& b : extraBtns) pinMode(b.pin, INPUT_PULLUP);
   pinMode(LED_PIN, OUTPUT);
-  pinMode(STATUS_LED_PIN, OUTPUT);
-  pinMode(REC_LED_PIN, OUTPUT);
+  // External LEDs are driven by analogWrite (LEDC PWM, 1 kHz, no flicker visible).
   setStatusLed(false);
-  digitalWrite(REC_LED_PIN, LOW);
+  analogWrite(REC_LED_PIN, 0);
   delay(200);
   Serial.println("\nosmo-button-remote");
 

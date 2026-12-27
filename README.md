@@ -77,6 +77,8 @@ Status LED (on-board GPIO 2, and external GPIO 23 with the same pattern):
 
 Recording LED (GPIO 25): on while the camera records.
 
+External LED brightness is set by `LED_BRIGHTNESS` (percent, 1-100, default `10`) at the top of the sketch. The LEDs are dimmed by PWM so they inform without glaring; the on-board LED stays at full brightness. With a 330 Ω resistor, try 5-20; with 1 kΩ, raise it.
+
 ### Serial commands (115200 baud)
 
 | Type | Same as | Button |
