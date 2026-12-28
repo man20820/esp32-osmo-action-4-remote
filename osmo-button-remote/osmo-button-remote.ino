@@ -25,6 +25,10 @@
 //   GPIO 18 (q)  next Quick Switch profile; ignored while recording or asleep
 //   GPIO 19 (f)  hold 3 s: forget the paired camera and reboot
 //
+// On-board BOOT button (GPIO 0), after boot only:
+//   tap = short press, double tap = Quick Switch, hold 1.2-5 s = long press (on release),
+//   hold 5 s = forget camera and reboot
+//
 // External LEDs (GPIO -> 220-330 ohm -> LED -> GND):
 //   GPIO 23  status, same pattern as the on-board LED
 //   GPIO 25  recording, on while the camera records
@@ -50,6 +54,9 @@
 #define WAKE_BUTTON_PIN 17   // w: send the wake advertisement
 #define QS_BUTTON_PIN 18     // q: next Quick Switch profile
 #define FORGET_BUTTON_PIN 19 // f: hold 3 s = forget the paired camera and reboot
+// On-board BOOT button (GPIO 0, pull-up on the board). Multi-function, usable only after boot:
+// holding it while powering up or resetting puts the ESP32 in flash mode instead.
+#define BOOT_BUTTON_PIN 0
 
 // LEDs: each from its GPIO through a 330 ohm - 1 kohm resistor to the LED anode, cathode to GND.
 #define LED_PIN 2            // on-board LED: status
@@ -644,6 +651,42 @@ static BtnEvt readExtraButtons() {
   return got;
 }
 
+// On-board BOOT button, multi-function:
+//   single tap        = short press (s)   -- sent after the double-tap window expires
+//   double tap        = Quick Switch (q)
+//   hold 1.2-5 s      = long press (l)    -- sent on release
+//   hold 5 s          = forget camera and reboot (f)
+static const uint32_t BOOT_DOUBLE_TAP_MS = 350;
+static const uint32_t BOOT_FORGET_MS = 5000;
+
+static BtnEvt readBootButton() {
+  static bool down = false;
+  static bool forgetFired = false;
+  static uint8_t taps = 0;
+  static uint32_t edge = 0, pressedAt = 0, releasedAt = 0;
+  uint32_t now = millis();
+  bool pressed = digitalRead(BOOT_BUTTON_PIN) == LOW;
+
+  if (pressed != down && now - edge >= DEBOUNCE_MS) {
+    down = pressed;
+    edge = now;
+    if (pressed) {
+      pressedAt = now;
+      forgetFired = false;
+    } else {
+      uint32_t held = now - pressedAt;
+      if (forgetFired) { taps = 0; return BTN_NONE; }
+      if (held >= LONG_PRESS_MS) { taps = 0; return BTN_LONG; }
+      taps++;
+      releasedAt = now;
+      if (taps >= 2) { taps = 0; return BTN_QS; }
+    }
+  }
+  if (down && !forgetFired && now - pressedAt >= BOOT_FORGET_MS) { forgetFired = true; taps = 0; return BTN_FORGET; }
+  if (!down && taps == 1 && now - releasedAt >= BOOT_DOUBLE_TAP_MS) { taps = 0; return BTN_SHORT; }
+  return BTN_NONE;
+}
+
 // Serial commands, for testing from a PC without a button:
 //   s = short press, l = long press, q = quick switch, w = send wake advert,
 //   f = forget camera and reboot, ? = help
@@ -671,6 +714,7 @@ void setup() {
   Serial.begin(115200);
   pinMode(BUTTON_PIN, INPUT_PULLUP);
   for (auto& b : extraBtns) pinMode(b.pin, INPUT_PULLUP);
+  pinMode(BOOT_BUTTON_PIN, INPUT_PULLUP);
   pinMode(LED_PIN, OUTPUT);
   // External LEDs are driven by analogWrite (LEDC PWM, 1 kHz, no flicker visible).
   setStatusLed(false);
@@ -710,7 +754,9 @@ void loop() {
   updateLed();
   BtnEvt btn = readButton();
   BtnEvt extra = readExtraButtons();
+  BtnEvt boot = readBootButton();  // polled every loop so its timing stays right
   if (btn == BTN_NONE) btn = extra;
+  if (btn == BTN_NONE) btn = boot;
   if (btn == BTN_NONE) btn = readSerialCmd();
 
   // Same in every state.

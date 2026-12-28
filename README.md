@@ -37,6 +37,7 @@ Optional battery build (see `case.scad`): TP4056 USB-C charger, MT3608 5 V step-
 | Wake button (optional) | `w` | 17 | other leg to GND |
 | Quick Switch button (optional) | `q` | 18 | other leg to GND |
 | Forget button (optional, hold 3 s) | `f` | 19 | other leg to GND |
+| BOOT button (on-board, multi-function) | `s` `q` `l` `f` | 0 | nothing to wire |
 | Status LED (on-board) | | 2 | nothing to wire |
 | Status LED (external, optional) | | 23 | 220-330 Ω resistor → LED anode (long leg); cathode to GND |
 | Recording LED (external, optional) | | 25 | 220-330 Ω resistor → LED anode (long leg); cathode to GND |
@@ -54,6 +55,24 @@ Buttons use the internal pull-up, so they need no resistors. LEDs do need a seri
 | Press while not connected | Send the wake advertisement |
 | Hold 1.2 s | Put the camera to sleep; if it already sleeps, wake it |
 | Hold while powering up, 8 s | Forget the paired camera |
+
+### BOOT button (on-board, GPIO 0)
+
+The board's own BOOT button works as a multi-function remote, so every function can be used with no extra hardware. The external buttons keep working alongside it.
+
+| Action | Result | Same as |
+|---|---|---|
+| Tap | Start/stop recording, shutter, or wake when the camera sleeps / is not connected | `s` |
+| Double tap (within 350 ms) | Next Quick Switch profile | `q` |
+| Hold 1.2-5 s, then release | Sleep; if the camera sleeps, wake it | `l` |
+| Hold 5 s | Forget the paired camera and reboot | `f` |
+
+Notes:
+
+- A single tap is sent about 350 ms after release, because the sketch waits to see whether a second tap follows.
+- A long press is sent on **release**, so holding past 5 s gives forget instead of sleep.
+- Use it only **after** the ESP32 has booted. Holding BOOT while powering up or pressing EN puts the ESP32 into flash mode and the sketch does not start. For the same reason, the power-up "hold 8 s to forget" gesture only works on the GPIO 4 button.
+- The **EN** button is the hardware reset and cannot be read by the firmware.
 
 ### Single-function buttons (optional)
 
@@ -83,11 +102,11 @@ External LED brightness is set by `LED_BRIGHTNESS` (percent, 1-100, default `10`
 
 | Type | Same as | Button |
 |---|---|---|
-| `s` | Short press | GPIO 4 |
-| `l` | Long press | GPIO 4 held 1.2 s, or GPIO 16 |
-| `q` | Quick Switch | GPIO 18 |
+| `s` | Short press | GPIO 4, or BOOT tap |
+| `l` | Long press | GPIO 4 held 1.2 s, GPIO 16, or BOOT held 1.2-5 s |
+| `q` | Quick Switch | GPIO 18, or BOOT double tap |
 | `w` | Send the wake advertisement | GPIO 17 |
-| `f` | Forget the paired camera and reboot | GPIO 19 held 3 s |
+| `f` | Forget the paired camera and reboot | GPIO 19 held 3 s, or BOOT held 5 s |
 | `?` | Show the command list | |
 
 ## Build and flash
